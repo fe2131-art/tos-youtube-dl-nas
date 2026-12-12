@@ -1,0 +1,203 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # youtube-dl-nas 26.1105 is an
+    # authenticated yt-dlp download
+    # queue for a private NAS:
+    # submit video, audio or
+    # subtitle URLs, manage the
+    # queue and history, and keep
+    # the files on the NAS.
+    # Packaged unmodified from the
+    # upstream author's Docker Hub
+    # image
+    # modenaf360/youtube-dl-nas:26.1105,
+    # version-pinned for amd64 and
+    # arm64 (verified from the
+    # Docker Hub API), not latest.
+    # One container; queue state is
+    # file-backed JSON, so no
+    # external database is needed.
+    # Only download content you
+    # are authorised to download.
+    # Licence: MIT (upstream
+    # LICENSE bundled verbatim as
+    # upstream-LICENSE.txt);
+    # youtube-dl-nas is a project
+    # of Hyeonsang Jeon and
+    # contributors. Bundled yt-dlp
+    # and other dependencies keep
+    # their own licences.
+    image: modenaf360/youtube-dl-nas:26.1105
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Two mounts, both inside the
+    # single app data folder:
+    # data/downloads is the
+    # download folder (/downfolder)
+    # and data/metadata is the
+    # state folder
+    # (/usr/src/app/metadata) with
+    # queue and history state, the
+    # terms acceptance, the signed
+    # session secret, the generated
+    # login files below and any
+    # app-managed cookies file
+    # (stored mode 600 upstream;
+    # cookies can grant account
+    # access, so keep copies
+    # private and only use cookies
+    # for accounts you are
+    # authorised to use). Privacy:
+    # deleting the app data folder
+    # deletes downloads, state,
+    # login files and cookies
+    # together. Back up the whole
+    # folder and keep copies
+    # private.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data/downloads:/downfolder
+      - /Volume1/DockerAppData/__APP_ID__/data/metadata:/usr/src/app/metadata
+    # Web UI: http://<NAS>:18660/
+    # (8080 inside the container).
+    # No other port is published;
+    # the internal web and MCP
+    # ports stay inside the
+    # container behind its nginx.
+    # Authentication, verified
+    # live: there is no fixed or
+    # demo account. On first start
+    # the wrapper below generates
+    # a random login ID and
+    # password into
+    # data/metadata/login-id.txt
+    # and
+    # data/metadata/login-password.txt
+    # in the app data folder
+    # (mode 600, never printed to
+    # the container log). Open
+    # those two files in the TOS
+    # file manager to read your
+    # login, sign in, and accept
+    # the Terms of Use on first
+    # launch. To change the login,
+    # edit both files, keep mode
+    # 600, and restart the app;
+    # existing sessions are signed
+    # out when the ID or password
+    # changes. Do not publish port
+    # 18660 directly to the
+    # internet; keep it on your
+    # trusted LAN.
+    ports:
+      - "18660:8080"
+    # No secret is written in this
+    # file: MY_ID_FILE and
+    # MY_PW_FILE only point at the
+    # generated files above.
+    # YTDLP_AUTO_UPDATE and
+    # NLPTUTTI_AUTO_UPDATE are set
+    # to false so the container
+    # never downloads package
+    # updates at startup or on a
+    # schedule; updates arrive
+    # with a new package version.
+    # No webhook URL and no API
+    # token are configured, so
+    # nothing is notified or
+    # accepted by token unless an
+    # administrator adds one.
+    # Downloads from private or
+    # local network addresses stay
+    # blocked
+    # (YDLNAS_ALLOW_PRIVATE_SOURCES
+    # =false). Third-party API
+    # disclosure: the only
+    # outbound connections are
+    # yt-dlp fetching the URLs you
+    # submit (and the media and
+    # subtitle files behind them)
+    # from those source sites;
+    # there is no telemetry,
+    # analytics or version check
+    # in this package.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - APP_PORT=8080
+      - PUID=1000
+      - PGID=1000
+      - MY_ID_FILE=/usr/src/app/metadata/login-id.txt
+      - MY_PW_FILE=/usr/src/app/metadata/login-password.txt
+      - YTDLP_AUTO_UPDATE=false
+      - NLPTUTTI_AUTO_UPDATE=false
+      - YDLNAS_ALLOW_PRIVATE_SOURCES=false
+    # user: "0:0" is DELIBERATE and
+    # only for startup: the wrapper
+    # below creates the generated
+    # login files if missing, and
+    # the upstream runtime must
+    # start as root to give the
+    # download and state folders
+    # to the app user (uid 1000)
+    # before it drops privileges
+    # with gosu and runs the web
+    # app, MCP server and nginx
+    # itself as 1000:1000, not
+    # root (upstream runtime.py
+    # verified). No privileged
+    # mode, no extra capabilities
+    # and no docker socket are
+    # needed.
+    user: "0:0"
+    # Wrapper: create the download
+    # and state folders, generate
+    # the random login ID
+    # (user-<8 hex>) and password
+    # (24 hex) files on first
+    # start if missing or empty,
+    # force mode 600 on both, then
+    # exec the image's own start
+    # command unchanged. Existing
+    # files are kept, so the login
+    # survives restarts (verified
+    # live). The values are never
+    # printed.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        umask 077
+        mkdir -p /downfolder/.incomplete /usr/src/app/metadata
+        if [ ! -s /usr/src/app/metadata/login-id.txt ]; then
+          printf 'user-%s\n' "$$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" > /usr/src/app/metadata/login-id.txt
+        fi
+        if [ ! -s /usr/src/app/metadata/login-password.txt ]; then
+          printf '%s\n' "$$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-24)" > /usr/src/app/metadata/login-password.txt
+        fi
+        chmod 600 /usr/src/app/metadata/login-id.txt /usr/src/app/metadata/login-password.txt
+        chown 1000:1000 /usr/src/app/metadata/login-id.txt /usr/src/app/metadata/login-password.txt 2>/dev/null || true
+        exec /bin/bash /run.sh
+    # Healthcheck: the upstream
+    # probe from the image
+    # Dockerfile. It requests the
+    # public /health endpoint and
+    # the MCP health endpoint on
+    # 127.0.0.1 inside the
+    # container and checks the
+    # JSON status (verified live:
+    # both endpoints return
+    # status ok; the probe itself
+    # runs inside the container).
+    healthcheck:
+      test: ["CMD", "python", "/usr/src/app/runtime.py", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 18660
+    protocol: http

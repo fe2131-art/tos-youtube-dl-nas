@@ -32,7 +32,7 @@ services:
     image: modenaf360/youtube-dl-nas:26.1105
     container_name: __APP_ID__
     restart: unless-stopped
-    # Two mounts, both inside the
+    # Three mounts, all inside the
     # single app data folder:
     # data/downloads is the
     # download folder (/downfolder)
@@ -59,6 +59,7 @@ services:
     volumes:
       - /Volume1/DockerAppData/__APP_ID__/data/downloads:/downfolder
       - /Volume1/DockerAppData/__APP_ID__/data/metadata:/usr/src/app/metadata
+      - /Volume1/DockerAppData/__APP_ID__/data/appcopy:/appcopy
     # Web UI: http://<NAS>:18660/
     # (8080 inside the container).
     # No other port is published;
@@ -125,6 +126,9 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - APP_PORT=8080
+      - APP_DIR=/appcopy
+      - STATE_DIR=/usr/src/app/metadata
+      - AUTH_FILE=/appcopy/Auth.json
       - PUID=1000
       - PGID=1000
       - MY_ID_FILE=/usr/src/app/metadata/login-id.txt
@@ -132,24 +136,17 @@ services:
       - YTDLP_AUTO_UPDATE=false
       - NLPTUTTI_AUTO_UPDATE=false
       - YDLNAS_ALLOW_PRIVATE_SOURCES=false
-    # user: "0:0" is DELIBERATE and
-    # only for startup: the wrapper
-    # below creates the generated
-    # login files if missing, and
-    # the upstream runtime must
-    # start as root to give the
-    # download and state folders
-    # to the app user (uid 1000)
-    # before it drops privileges
-    # with gosu and runs the web
-    # app, MCP server and nginx
-    # itself as 1000:1000, not
-    # root (upstream runtime.py
-    # verified). No privileged
-    # mode, no extra capabilities
-    # and no docker socket are
-    # needed.
-    user: "0:0"
+    # Non-root (uid 1000) by design (V1 rectification, 26.1105-1):
+    # upstream runtime.py renders Auth.json in place and creates
+    # /usr/src/app/.runtime on every start, so the app tree is
+    # copied to writable data/appcopy at startup (see the wrapper
+    # below) and APP_DIR points there. Auth.json is re-rendered
+    # from the login files in data/metadata on every start, so
+    # the login survives restarts and version updates. No
+    # privileged mode, no extra capabilities and no docker
+    # socket are needed. The web app, MCP server and nginx run
+    # as 1000:1000, not root.
+    user: "1000:1000"
     # Wrapper: create the download
     # and state folders, generate
     # the random login ID
@@ -157,6 +154,10 @@ services:
     # (24 hex) files on first
     # start if missing or empty,
     # force mode 600 on both, then
+    # copy the app tree from the
+    # image (/usr/src/app, except
+    # metadata and .runtime) to
+    # writable data/appcopy and
     # exec the image's own start
     # command unchanged. Existing
     # files are kept, so the login
@@ -178,6 +179,8 @@ services:
         fi
         chmod 600 /usr/src/app/metadata/login-id.txt /usr/src/app/metadata/login-password.txt
         chown 1000:1000 /usr/src/app/metadata/login-id.txt /usr/src/app/metadata/login-password.txt 2>/dev/null || true
+        mkdir -p /appcopy
+        tar cf - -C /usr/src/app --exclude=./metadata --exclude=./.runtime . | tar xf - -C /appcopy
         exec /bin/bash /run.sh
     # Healthcheck: the upstream
     # probe from the image
